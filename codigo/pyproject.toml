@@ -22,8 +22,9 @@ select = [
     "PLR",      # métodos longos, muitos parâmetros, números mágicos
 ]
 
-# Limites contra os code smells do plano da F4 (seção 6).
-# F5: o smell escolhido para o detector do pipeline sai desta barreira e passa a ser só reportado.
+# Limites contra os code smells do plano da F4 (seção 6): o lint falha se forem ultrapassados.
+# F5: o smell do pipeline, God Class, não está nesta barreira. Ele não quebra o build: o job
+# "smells" o detecta (qualidade/god_class.py) e abre uma issue para cada ocorrência.
 [tool.ruff.lint.mccabe]
 max-complexity = 8
 

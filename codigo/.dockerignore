@@ -1,0 +1,15 @@
+# Fica fora da imagem de produção: ambiente local, banco local, testes e ferramentas do pipeline.
+.venv
+.env
+instance
+*.db
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+tests
+qualidade
+requirements-dev.txt
+Dockerfile
+.dockerignore
+*.md

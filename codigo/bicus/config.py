@@ -14,6 +14,9 @@ class Config:
         os.environ.get("DATABASE_URL", "sqlite:///bicus.db")
     )
     MODO_DEMO = os.environ.get("MODO_DEMO", "1") == "1"
+    # Commit em execução; o Render preenche RENDER_GIT_COMMIT em cada deploy. O pipeline lê esse
+    # valor no /saude para saber quando a versão nova entrou no ar.
+    VERSAO = os.environ.get("RENDER_GIT_COMMIT", "local")
 
 
 class TestConfig(Config):

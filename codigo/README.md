@@ -59,7 +59,9 @@ Os testes usam um banco em memória criado do zero a cada teste (fixtures em `te
 usados nos testes. Regras que dependem da data de hoje recebem a data como parâmetro.
 
 O GitHub Actions (`.github/workflows/ci.yml`) roda, a cada push: o ruff, as migrações num Postgres
-vazio, a conferência entre modelos e migrações e o pytest.
+vazio, a conferência entre modelos e migrações e o pytest. Desde a F5, também detecta God Classes
+e abre uma issue para cada uma, e, na `main`, publica o sistema no Render se o lint e os testes
+passarem. Detalhes em [ESTRUTURA.md](ESTRUTURA.md#qualidade-e-pipeline).
 
 ## Fora do escopo
 

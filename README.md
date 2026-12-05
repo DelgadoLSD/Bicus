@@ -68,4 +68,6 @@ código: `.venv\Scripts\ruff check .` (ou `.venv/bin/ruff check .`).
   de cada uma, o que é simulado, o que ficou fora do escopo e as decisões tomadas.
 - [codigo/ESTRUTURA.md](codigo/ESTRUTURA.md): a organização do código em camadas e o papel de
   cada pasta.
-- `.github/workflows/ci.yml`: roda o lint e os testes a cada push.
+- `.github/workflows/ci.yml`: a cada push, roda o lint e os testes e procura God Classes (abrindo
+  uma issue para cada uma); na `main`, se o lint e os testes passarem, publica o sistema no
+  Render (`render.yaml` e `codigo/Dockerfile`).

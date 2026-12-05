@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Endereço do sistema em produção, usado pelo job de deploy.
+  URL_PRODUCAO: https://bicus.onrender.com
+
 defaults:
   run:
     working-directory: codigo
@@ -78,17 +82,81 @@ jobs:
           PGPASSWORD: bicus
         run: psql -h localhost -U bicus -d bicus -c "CREATE DATABASE bicus_test"
 
-      - name: Testes unitários
-        # código 5 = nenhum teste coletado. Aceito só até o primeiro teste chegar;
-        # depois, trocar a linha por:  run: pytest -v
-        run: pytest -v || [ $? -eq 5 ]
+      - name: Testes
+        run: pytest -v
 
-  # F5: detecção de code smell e criação de issues
-  # smells:
-  #   needs: testes
-  #   if: github.ref == 'refs/heads/main'
+  # F5: detecta God Classes e mantém uma issue aberta para cada uma. Não depende dos testes:
+  # o smell é uma característica do código, não do resultado dos testes.
+  smells:
+    name: smells (God Class)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    # Um push de cada vez, na ordem: dois pushes seguidos não podem abrir a mesma issue duas vezes.
+    concurrency:
+      group: smells-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
 
-  # F5: deploy no Render depois de "testes" passar na main
-  # deploy:
-  #   needs: testes
-  #   if: github.ref == 'refs/heads/main'
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: codigo/.python-version
+
+      # O detector só usa a biblioteca padrão do Python: não precisa instalar dependências.
+      - name: Detectar God Classes
+        run: python -m qualidade.god_class bicus
+
+      - name: Abrir e fechar as issues
+        if: github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m qualidade.issues_github bicus
+
+  # F5: deployment contínuo. Na main, depois de o lint e os testes passarem, publica no Render
+  # exatamente este commit e espera ele entrar no ar.
+  deploy:
+    name: deploy (Render)
+    needs: [lint, testes]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-producao
+      cancel-in-progress: false
+    environment:
+      name: producao
+      url: ${{ env.URL_PRODUCAO }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Pedir ao Render o deploy deste commit
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::error::Falta o secret RENDER_DEPLOY_HOOK_URL no repositório."
+            exit 1
+          fi
+          # ref = o commit que passou nos testes, e não o último que chegou à main.
+          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}"
+
+      - name: Esperar a nova versão no ar
+        run: |
+          # O /saude informa o commit em execução. O build e a troca levam alguns minutos no
+          # plano gratuito; espera até 15 minutos.
+          for tentativa in $(seq 1 60); do
+            versao=$(curl --silent --max-time 10 "$URL_PRODUCAO/saude" \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin).get("versao", ""))' \
+              2>/dev/null || true)
+            if [ "$versao" = "$GITHUB_SHA" ]; then
+              echo "No ar: $URL_PRODUCAO, commit $GITHUB_SHA"
+              echo "### Em produção: $URL_PRODUCAO (commit \`${GITHUB_SHA:0:7}\`)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Tentativa $tentativa: no ar está o commit ${versao:-(sem resposta)}"
+            sleep 15
+          done
+          echo "::error::O commit $GITHUB_SHA não entrou no ar em 15 minutos."
+          exit 1

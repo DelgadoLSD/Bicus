@@ -19,16 +19,19 @@ codigo/
 │   ├── static/                css, js e imagens servidos sem processamento
 │   └── seeds/                 dados simulados e o comando flask carregar-dados
 ├── migrations/                histórico do schema do banco (gerado pelo Flask-Migrate)
-├── tests/                     conftest.py (fixtures), unit/ e integration/
+├── qualidade/                 detector de God Class e issues do pipeline (F5); fora da imagem
+├── tests/                     conftest.py (fixtures), unit/, integration/ e qualidade/
 ├── instance/                  banco SQLite local (fora do git)
 ├── wsgi.py                    ponto de entrada: flask run e gunicorn
 ├── pyproject.toml             regras do ruff e configuração do pytest
 ├── requirements.txt           dependências de produção
 ├── requirements-dev.txt       produção + pytest, ruff, python-dotenv
+├── Dockerfile                 imagem de produção (Render), com .dockerignore
 ├── .env.example               variáveis de ambiente (copiar para .env)
 └── .python-version            versão do Python (usada pelo CI)
 
 .github/workflows/ci.yml       pipeline do GitHub Actions (na raiz do repositório)
+render.yaml                    serviço e banco no Render (na raiz do repositório)
 ```
 
 ## 2. As camadas e o caminho de uma requisição
@@ -178,8 +181,19 @@ Números: `{{ distancia|numero }}` mostra `3,7` e `{{ preco|dinheiro }}` mostra 
   por função e números mágicos (fora dos testes).
 - `.github/workflows/ci.yml`, a cada push:
   - `lint`: ruff;
-  - `testes`: Postgres 17 → migrações do zero → `flask db check` → uma única head → pytest.
-  - reservados para a F5: `smells` e `deploy`.
+  - `testes`: Postgres 17 → migrações do zero → `flask db check` → uma única head → pytest;
+  - `smells` (F5): `qualidade/god_class.py` mede as classes de `bicus/` e marca como God Class a
+    que tiver mais de 15 métodos, mais de 15 atributos ou mais de 200 linhas. Na `main`,
+    `qualidade/issues_github.py` abre uma issue para cada God Class sem issue aberta, fecha as
+    citadas com `Closes #N` no push e fecha as de classes que deixaram de ser God Class. Não
+    depende dos testes e não quebra o build;
+  - `deploy` (F5): na `main`, só se `lint` e `testes` passarem, pede ao Render o deploy deste
+    commit (secret `RENDER_DEPLOY_HOOK_URL`) e espera o `/saude` informar o commit novo.
+- `Dockerfile` e `.dockerignore`: a imagem de produção (Python 3.14, gunicorn). Ao iniciar, roda
+  as migrações e a carga dos dados de exemplo, que não refazem o que já existe.
+- `render.yaml` (na raiz do repositório): o serviço web e o Postgres no Render, com o deploy
+  automático desligado, porque quem publica é o pipeline.
+- `qualidade/` fica fora da imagem de produção; os testes dela estão em `tests/qualidade/`.
 
 ## 4. Sugestão de implementação
 
