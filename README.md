@@ -62,6 +62,8 @@ código: `.venv\Scripts\ruff check .` (ou `.venv/bin/ruff check .`).
 
 ## Onde está cada coisa
 
+- [docs/](docs/README.md): os documentos de todas as fases (F1 a F5), as orientações do
+  seminário e um [resumo do que foi feito em cada fase](docs/RESUMO_DAS_FASES.md).
 - [codigo/README.md](codigo/README.md): as histórias implementadas, com os requisitos e os testes
   de cada uma, o que é simulado, o que ficou fora do escopo e as decisões tomadas.
 - [codigo/ESTRUTURA.md](codigo/ESTRUTURA.md): a organização do código em camadas e o papel de
