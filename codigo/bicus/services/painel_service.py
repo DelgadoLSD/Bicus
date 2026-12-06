@@ -1,6 +1,14 @@
-"""Painel de Minhas solicitações: um resumo do que o cliente já pediu."""
+"""Painel de Minhas solicitações: um resumo do que o cliente já pediu.
+
+O painel junta três partes, cada uma com uma responsabilidade:
+- ResumoDasSolicitacoes: as contagens e o limite de pendentes (NF11.5);
+- AgendaDoCliente: o próximo serviço;
+- EstimativaDeGasto: a faixa de gasto das pendentes e aceitas.
+Os textos e as cores ficam na tela (views/solicitacoes/_painel.html).
+"""
 
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -8,7 +16,6 @@ from sqlalchemy import select
 
 from bicus.domain import EstadoSolicitacao, Turno
 from bicus.extensions import db
-from bicus.formatos import dinheiro
 from bicus.models import Solicitacao, Usuario
 from bicus.services.solicitacoes_service import LIMITE_PENDENTES
 
@@ -16,58 +23,14 @@ POUCAS_VAGAS = 2
 EM_ABERTO = (EstadoSolicitacao.PENDENTE, EstadoSolicitacao.ACEITA)
 ORDEM_DOS_TURNOS = list(Turno)
 
-class AgendaDoCliente:
-    """Os próximos serviços do cliente: pendentes e aceitas de hoje em diante."""
 
-    def __init__(self, solicitacoes: list[Solicitacao], hoje: date):
+class ResumoDasSolicitacoes:
+    """Quantas solicitações o cliente tem em cada estado e quantas ainda cabem no limite."""
+
+    limite = LIMITE_PENDENTES
+
+    def __init__(self, solicitacoes: list[Solicitacao]):
         self.solicitacoes = solicitacoes
-        self.hoje = hoje
-
-    def proximas(self) -> list[Solicitacao]:
-        """Pendentes e aceitas de hoje em diante, da mais próxima para a mais distante."""
-        futuras = [
-            solicitacao
-            for solicitacao in self.solicitacoes
-            if solicitacao.estado in EM_ABERTO and solicitacao.data_desejada >= self.hoje
-        ]
-        return sorted(futuras, key=lambda s: (s.data_desejada, ORDEM_DOS_TURNOS.index(s.turno)))
-
-    def proxima(self) -> Solicitacao | None:
-        proximas = self.proximas()
-        return proximas[0] if proximas else None
-
-    def dias_ate_proxima(self) -> int | None:
-        proxima = self.proxima()
-        return (proxima.data_desejada - self.hoje).days if proxima else None
-
-    def texto_proxima(self) -> str:
-        proxima = self.proxima()
-        if proxima is None:
-            return "Nenhum serviço agendado."
-        dias = self.dias_ate_proxima()
-        quando = {0: "hoje", 1: "amanhã"}.get(dias, f"em {dias} dias")
-        return (
-            f"{proxima.data_desejada:%d/%m/%Y}, {proxima.turno.value}: "
-            f"{proxima.servico.titulo} ({quando})"
-        )
-
-
-class PainelDoCliente:
-    """Resumo das solicitações do cliente, mostrado no topo de Minhas solicitações."""
-
-    # Consulta ao banco
-
-    def __init__(self, cliente: Usuario, hoje: date):
-        self.cliente = cliente
-        self.hoje = hoje
-        self.solicitacoes = self._carregar()
-        self.agenda = AgendaDoCliente(self.solicitacoes, hoje)
-
-    def _carregar(self) -> list[Solicitacao]:
-        consulta = select(Solicitacao).where(Solicitacao.cliente_id == self.cliente.id)
-        return list(db.session.scalars(consulta))
-
-    # Contagens
 
     def total(self) -> int:
         return len(self.solicitacoes)
@@ -84,6 +47,16 @@ class PainelDoCliente:
     def canceladas(self) -> int:
         return self.total_por_estado(EstadoSolicitacao.CANCELADA)
 
+    def vagas_restantes(self) -> int:
+        """NF11.5: quantas solicitações ainda cabem até o limite de pendentes."""
+        return max(self.limite - self.pendentes(), 0)
+
+    def atingiu_limite(self) -> bool:
+        return self.vagas_restantes() == 0
+
+    def perto_do_limite(self) -> bool:
+        return self.vagas_restantes() <= POUCAS_VAGAS
+
     def prestadores_distintos(self) -> int:
         return len({solicitacao.servico.prestador_id for solicitacao in self.solicitacoes})
 
@@ -91,47 +64,58 @@ class PainelDoCliente:
         contagem = Counter(solicitacao.servico.categoria.nome for solicitacao in self.solicitacoes)
         return contagem.most_common(1)[0][0] if contagem else None
 
-    # Regra do limite de pendentes
+class AgendaDoCliente:
+    """Os próximos serviços do cliente: pendentes e aceitas de hoje em diante."""
 
-    def vagas_restantes(self) -> int:
-        """NF11.5: quantas solicitações ainda cabem até o limite de pendentes."""
-        return max(LIMITE_PENDENTES - self.pendentes(), 0)
+    def __init__(self, solicitacoes: list[Solicitacao], hoje: date):
+        self.solicitacoes = solicitacoes
+        self.hoje = hoje
 
-    def atingiu_limite(self) -> bool:
-        return self.vagas_restantes() == 0
+    def proximas(self) -> list[Solicitacao]:
+        """Da mais próxima para a mais distante; no mesmo dia, pela ordem dos turnos."""
+        futuras = [
+            solicitacao
+            for solicitacao in self.solicitacoes
+            if solicitacao.estado in EM_ABERTO and solicitacao.data_desejada >= self.hoje
+        ]
+        return sorted(futuras, key=lambda s: (s.data_desejada, ORDEM_DOS_TURNOS.index(s.turno)))
 
-    # Gasto estimado
+    def proxima(self) -> Solicitacao | None:
+        proximas = self.proximas()
+        return proximas[0] if proximas else None
 
-    def gasto_minimo_estimado(self) -> Decimal:
-        """Soma dos preços mínimos das pendentes e aceitas (só estimativa: S6, sem pagamento)."""
-        return sum(
-            (s.servico.preco_minimo for s in self.solicitacoes if s.estado in EM_ABERTO),
-            Decimal(0),
-        )
+    def dias_ate_proxima(self) -> int | None:
+        proxima = self.proxima()
+        return (proxima.data_desejada - self.hoje).days if proxima else None
 
-    def gasto_maximo_estimado(self) -> Decimal:
-        return sum(
-            (s.servico.preco_maximo for s in self.solicitacoes if s.estado in EM_ABERTO),
-            Decimal(0),
-        )
 
-    # Textos e cores da tela
+class EstimativaDeGasto:
+    """Faixa de gasto das pendentes e aceitas. Só uma estimativa: a plataforma não intermedia o
+    pagamento (S6)."""
 
-    def texto_vagas(self) -> str:
-        if self.atingiu_limite():
-            return f"Você atingiu o limite de {LIMITE_PENDENTES} solicitações pendentes."
-        vagas = self.vagas_restantes()
-        palavra = "solicitação" if vagas == 1 else "solicitações"
-        return f"Você ainda pode enviar {vagas} {palavra} (limite de {LIMITE_PENDENTES} pendentes)."
+    def __init__(self, solicitacoes: list[Solicitacao]):
+        self.servicos = [s.servico for s in solicitacoes if s.estado in EM_ABERTO]
 
-    def texto_gasto(self) -> str:
-        minimo, maximo = self.gasto_minimo_estimado(), self.gasto_maximo_estimado()
-        if not maximo:
-            return "Nenhum gasto previsto."
-        return f"{dinheiro(minimo)} a {dinheiro(maximo)}"
+    def minimo(self) -> Decimal:
+        return sum((servico.preco_minimo for servico in self.servicos), Decimal(0))
 
-    def cor_do_limite(self) -> str:
-        """Cor do Bootstrap para o aviso do limite: vermelho no limite, amarelo perto dele."""
-        if self.atingiu_limite():
-            return "danger"
-        return "warning" if self.vagas_restantes() <= POUCAS_VAGAS else "success"
+    def maximo(self) -> Decimal:
+        return sum((servico.preco_maximo for servico in self.servicos), Decimal(0))
+
+
+@dataclass(frozen=True)
+class PainelDoCliente:
+    resumo: ResumoDasSolicitacoes
+    agenda: AgendaDoCliente
+    gasto: EstimativaDeGasto
+
+
+def montar_painel(cliente: Usuario, hoje: date) -> PainelDoCliente:
+    """Lê as solicitações do cliente uma vez e monta as três partes do painel."""
+    consulta = select(Solicitacao).where(Solicitacao.cliente_id == cliente.id)
+    solicitacoes = list(db.session.scalars(consulta))
+    return PainelDoCliente(
+        resumo=ResumoDasSolicitacoes(solicitacoes),
+        agenda=AgendaDoCliente(solicitacoes, hoje),
+        gasto=EstimativaDeGasto(solicitacoes),
+    )
