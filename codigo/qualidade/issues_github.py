@@ -1,8 +1,8 @@
 """Mantém uma issue aberta no GitHub para cada God Class do código (pipeline da F5).
 
 A cada push na main:
-1. as issues citadas no push com "Closes #N" (ou Fixes, Resolves) são fechadas, se ainda
-   estiverem abertas;
+1. as issues citadas no push com "Closes #N" (ou Fixes, Resolves) são fechadas e recebem um
+   comentário, mesmo que o GitHub já as tenha fechado;
 2. cada God Class sem issue aberta ganha uma issue nova. Por isso, se um commit diz
    "Closes #N" mas a classe continua grande demais, a #N fecha e uma nova issue abre em seguida;
 3. as issues de classes que deixaram de ser God Class são fechadas.
@@ -38,6 +38,7 @@ FECHAMENTO = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#(?P<numero>\d+)", re.IGNORECASE
 )
 HTTP_JA_EXISTE = 422
+HTTP_NAO_ENCONTRADO = 404
 
 
 @dataclass(frozen=True)
@@ -91,26 +92,29 @@ def titulo_da_issue(ocorrencia: MedidasClasse) -> str:
 
 
 def corpo_da_issue(ocorrencia: MedidasClasse, link_commit: str) -> str:
-    return f"""O detector de code smells do pipeline encontrou uma **God Class** (Classe Grande):
-a classe `{ocorrencia.classe}`, em `{ocorrencia.arquivo}` (linha {ocorrencia.linha}), concentra
-responsabilidades demais.
+    """Texto da issue. A última linha é um comentário HTML, que não aparece na tela: é a marca que
+    liga a issue à classe."""
+    medidas = (
+        f"{_quantos(ocorrencia.metodos, 'método', 'métodos')}, "
+        f"{_quantos(ocorrencia.atributos, 'atributo', 'atributos')} e "
+        f"{_quantos(ocorrencia.linhas, 'linha', 'linhas')}"
+    )
+    return (
+        "O detector de code smells do pipeline encontrou uma God Class (Classe Grande) no commit "
+        f"{link_commit}: a classe `{ocorrencia.classe}`, em `{ocorrencia.arquivo}`, tem {medidas}. "
+        f"Ela passou do limite de {_lista(ocorrencia.limites_excedidos())}; os limites são "
+        f"{LIMITE_METODOS} métodos, {LIMITE_ATRIBUTOS} atributos e {LIMITE_LINHAS} linhas.\n\n"
+        f"<!-- smell:god-class:{ocorrencia.identificador} -->\n"
+    )
 
-| Medida | Valor | Limite |
-|---|---|---|
-| Métodos | {ocorrencia.metodos} | {LIMITE_METODOS} |
-| Atributos | {ocorrencia.atributos} | {LIMITE_ATRIBUTOS} |
-| Linhas | {ocorrencia.linhas} | {LIMITE_LINHAS} |
 
-Passou do limite de: **{", ".join(ocorrencia.limites_excedidos())}**.
+def _quantos(numero: int, singular: str, plural: str) -> str:
+    return f"{numero} {singular if numero == 1 else plural}"
 
-Detectada no commit {link_commit}.
 
-**Como resolver:** dividir a classe pelas suas responsabilidades (refatoração *Extrair Classe*)
-e fazer o commit da refatoração com `Closes #<número desta issue>` na mensagem. Se a classe
-continuar acima dos limites, o pipeline abre outra issue.
-
-<!-- smell:god-class:{ocorrencia.identificador} -->
-"""
+def _lista(itens: list[str]) -> str:
+    """["métodos", "linhas"] -> "métodos e linhas"."""
+    return " e ".join([", ".join(itens[:-1]), itens[-1]]) if len(itens) > 1 else itens[0]
 
 
 class GitHub:
@@ -145,6 +149,15 @@ class GitHub:
                 return issues
             pagina += 1
 
+    def issue(self, numero: int) -> dict | None:
+        """A issue #numero, aberta ou fechada; None se não existir."""
+        try:
+            return self._requisitar("GET", f"/issues/{numero}")
+        except urllib.error.HTTPError as erro:
+            if erro.code == HTTP_NAO_ENCONTRADO:
+                return None
+            raise
+
     def garantir_rotulo(self, nome: str, cor: str, descricao: str) -> None:
         try:
             self._requisitar(
@@ -167,6 +180,23 @@ class GitHub:
         self._requisitar(
             "PATCH", f"/issues/{numero}", {"state": "closed", "state_reason": "completed"}
         )
+
+
+def citadas_ja_fechadas(
+    github: GitHub, abertas: list[IssueAberta], citadas: set[int]
+) -> list[IssueAberta]:
+    """Issues de God Class citadas com "Closes #N" que o GitHub fechou antes de o pipeline
+    consultar. Entram no plano junto com as abertas para receberem o mesmo comentário de
+    fechamento (que cita a issue nova, se a classe continuar grande), não importa quem fechou
+    primeiro."""
+    ja_vistas = {issue.numero for issue in abertas}
+    encontradas = []
+    for numero in sorted(citadas - ja_vistas):
+        issue = github.issue(numero)
+        rotulos = {rotulo["name"] for rotulo in (issue or {}).get("labels", [])}
+        if ROTULO in rotulos and "pull_request" not in issue:
+            encontradas.append(IssueAberta(numero, identificador_da_issue(issue.get("body"))))
+    return encontradas
 
 
 def mensagens_do_push(caminho_evento: str | None) -> str:
@@ -227,6 +257,7 @@ def main(argumentos: list[str]) -> None:
         for issue in github.issues_abertas(ROTULO)
     ]
     fechadas = issues_fechadas_na_mensagem(mensagens_do_push(os.environ.get("GITHUB_EVENT_PATH")))
+    abertas += citadas_ja_fechadas(github, abertas, fechadas)
     plano = planejar(detectar(pasta), abertas, fechadas)
 
     registro = executar(github, plano, sha, link_commit) or ["Nenhuma issue aberta ou fechada."]

@@ -6,6 +6,7 @@ from qualidade.god_class import MedidasClasse
 from qualidade.issues_github import (
     IssueAberta,
     Plano,
+    citadas_ja_fechadas,
     corpo_da_issue,
     executar,
     identificador_da_issue,
@@ -76,11 +77,25 @@ def test_marca_no_corpo_liga_a_issue_a_classe():
     assert identificador_da_issue(None) is None
 
 
-def test_corpo_da_issue_mostra_as_medidas_e_o_limite_excedido():
+def test_corpo_da_issue_e_um_paragrafo_com_as_medidas_e_o_limite_excedido():
     corpo = corpo_da_issue(GRANDE, "abc1234")
-    assert "| Métodos | 20 | 15 |" in corpo
-    assert "Passou do limite de: **métodos**" in corpo
-    assert "Closes #" in corpo
+    texto = corpo.split("<!--")[0]  # o que aparece na tela
+
+    assert texto == (
+        "O detector de code smells do pipeline encontrou uma God Class (Classe Grande) no commit "
+        "abc1234: a classe `Central`, em `bicus/services/central.py`, tem 20 métodos, "
+        "5 atributos e 150 linhas. Ela passou do limite de métodos; os limites são 15 métodos, "
+        "15 atributos e 200 linhas.\n\n"
+    )
+
+
+def test_corpo_da_issue_junta_os_limites_excedidos_e_usa_o_singular():
+    enorme = MedidasClasse("bicus/x.py", "Enorme", 1, 30, 1, 400)
+
+    corpo = corpo_da_issue(enorme, "abc1234")
+
+    assert "tem 30 métodos, 1 atributo e 400 linhas" in corpo
+    assert "passou do limite de métodos e linhas;" in corpo
 
 
 def test_mensagens_do_push_vem_de_todos_os_commits(tmp_path):
@@ -135,3 +150,44 @@ def test_executar_fecha_a_issue_do_smell_resolvido():
     executar(github, Plano(fechar_resolvidas=[issue_de(GRANDE, 7)]), "abc1234def", "abc1234")
 
     assert [chamada[0] for chamada in github.chamadas] == ["comentar", "fechar"]
+
+
+class GitHubComIssues:
+    """Responde à consulta de uma issue pelo número, como a API do GitHub."""
+
+    def __init__(self, issues: dict[int, dict]):
+        self.issues = issues
+        self.consultadas = []
+
+    def issue(self, numero):
+        self.consultadas.append(numero)
+        return self.issues.get(numero)
+
+
+def issue_da_api(ocorrencia: MedidasClasse | None, rotulo: str = "god-class") -> dict:
+    corpo = corpo_da_issue(ocorrencia, "abc1234") if ocorrencia else "escrita à mão"
+    return {"state": "closed", "labels": [{"name": rotulo}], "body": corpo}
+
+
+def test_issue_citada_que_o_github_ja_fechou_entra_no_plano():
+    github = GitHubComIssues({7: issue_da_api(GRANDE)})
+
+    citadas = citadas_ja_fechadas(github, [], {7})
+
+    assert citadas == [issue_de(GRANDE, 7)]
+    plano = planejar([GRANDE], citadas, {7})
+    assert plano.fechar_pelo_commit == [issue_de(GRANDE, 7)]
+    assert plano.criar == [GRANDE]
+
+
+def test_issue_citada_ainda_aberta_nao_e_consultada_de_novo():
+    github = GitHubComIssues({})
+
+    assert citadas_ja_fechadas(github, [issue_de(GRANDE, 7)], {7}) == []
+    assert github.consultadas == []
+
+
+def test_issue_citada_sem_o_rotulo_ou_inexistente_e_ignorada():
+    github = GitHubComIssues({3: issue_da_api(None, rotulo="bug")})
+
+    assert citadas_ja_fechadas(github, [], {3, 99}) == []
