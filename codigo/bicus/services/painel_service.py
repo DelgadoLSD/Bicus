@@ -3,7 +3,9 @@
 from collections import Counter
 from datetime import date
 from decimal import Decimal
+
 from sqlalchemy import select
+
 from bicus.domain import EstadoSolicitacao, Turno
 from bicus.extensions import db
 from bicus.formatos import dinheiro
@@ -108,7 +110,7 @@ class PainelDoCliente:
             Decimal(0),
         )
 
-    # Textos e cores da tela 
+    # Textos e cores da tela
 
     def texto_vagas(self) -> str:
         if self.atingiu_limite():
