@@ -4,8 +4,8 @@ pontuação = 0,6 x (nota / 5) + 0,4 x (1 - distância / raio da busca), de 0 a 
 A nota vale até 0,6 e a proximidade até 0,4: a nota pesa mais (NF9.1).
 """
 
-PESO_NOTA = 0.6
-PESO_PROXIMIDADE = 0.4
+PESO_NOTA = 0.4
+PESO_PROXIMIDADE = 0.6
 NOTA_MAXIMA = 5.0
 NOTA_SEM_AVALIACAO = 3.0  # neutra: quem ainda não foi avaliado não fica sempre em último
 
