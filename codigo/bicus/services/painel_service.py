@@ -16,6 +16,41 @@ POUCAS_VAGAS = 2
 EM_ABERTO = (EstadoSolicitacao.PENDENTE, EstadoSolicitacao.ACEITA)
 ORDEM_DOS_TURNOS = list(Turno)
 
+class AgendaDoCliente:
+    """Os próximos serviços do cliente: pendentes e aceitas de hoje em diante."""
+
+    def __init__(self, solicitacoes: list[Solicitacao], hoje: date):
+        self.solicitacoes = solicitacoes
+        self.hoje = hoje
+
+    def proximas(self) -> list[Solicitacao]:
+        """Pendentes e aceitas de hoje em diante, da mais próxima para a mais distante."""
+        futuras = [
+            solicitacao
+            for solicitacao in self.solicitacoes
+            if solicitacao.estado in EM_ABERTO and solicitacao.data_desejada >= self.hoje
+        ]
+        return sorted(futuras, key=lambda s: (s.data_desejada, ORDEM_DOS_TURNOS.index(s.turno)))
+
+    def proxima(self) -> Solicitacao | None:
+        proximas = self.proximas()
+        return proximas[0] if proximas else None
+
+    def dias_ate_proxima(self) -> int | None:
+        proxima = self.proxima()
+        return (proxima.data_desejada - self.hoje).days if proxima else None
+
+    def texto_proxima(self) -> str:
+        proxima = self.proxima()
+        if proxima is None:
+            return "Nenhum serviço agendado."
+        dias = self.dias_ate_proxima()
+        quando = {0: "hoje", 1: "amanhã"}.get(dias, f"em {dias} dias")
+        return (
+            f"{proxima.data_desejada:%d/%m/%Y}, {proxima.turno.value}: "
+            f"{proxima.servico.titulo} ({quando})"
+        )
+
 
 class PainelDoCliente:
     """Resumo das solicitações do cliente, mostrado no topo de Minhas solicitações."""
@@ -26,6 +61,7 @@ class PainelDoCliente:
         self.cliente = cliente
         self.hoje = hoje
         self.solicitacoes = self._carregar()
+        self.agenda = AgendaDoCliente(self.solicitacoes, hoje)
 
     def _carregar(self) -> list[Solicitacao]:
         consulta = select(Solicitacao).where(Solicitacao.cliente_id == self.cliente.id)
@@ -63,37 +99,6 @@ class PainelDoCliente:
 
     def atingiu_limite(self) -> bool:
         return self.vagas_restantes() == 0
-
-    # Agenda: o próximo serviço
-
-    def proximas(self) -> list[Solicitacao]:
-        """Pendentes e aceitas de hoje em diante, da mais próxima para a mais distante."""
-        futuras = [
-            solicitacao
-            for solicitacao in self.solicitacoes
-            if solicitacao.estado in EM_ABERTO and solicitacao.data_desejada >= self.hoje
-        ]
-        return sorted(futuras, key=lambda s: (s.data_desejada, ORDEM_DOS_TURNOS.index(s.turno)))
-
-
-    def proxima(self) -> Solicitacao | None:
-        proximas = self.proximas()
-        return proximas[0] if proximas else None
-
-    def dias_ate_proxima(self) -> int | None:
-        proxima = self.proxima()
-        return (proxima.data_desejada - self.hoje).days if proxima else None
-
-    def texto_proxima(self) -> str:
-        proxima = self.proxima()
-        if proxima is None:
-            return "Nenhum serviço agendado."
-        dias = self.dias_ate_proxima()
-        quando = {0: "hoje", 1: "amanhã"}.get(dias, f"em {dias} dias")
-        return (
-            f"{proxima.data_desejada:%d/%m/%Y}, {proxima.turno.value}: "
-            f"{proxima.servico.titulo} ({quando})"
-        )
 
     # Gasto estimado
 
