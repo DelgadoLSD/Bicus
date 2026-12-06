@@ -48,6 +48,13 @@ class PainelDoCliente:
     def canceladas(self) -> int:
         return self.total_por_estado(EstadoSolicitacao.CANCELADA)
 
+    def prestadores_distintos(self) -> int:
+        return len({solicitacao.servico.prestador_id for solicitacao in self.solicitacoes})
+
+    def categoria_mais_pedida(self) -> str | None:
+        contagem = Counter(solicitacao.servico.categoria.nome for solicitacao in self.solicitacoes)
+        return contagem.most_common(1)[0][0] if contagem else None
+
     # Regra do limite de pendentes
 
     def vagas_restantes(self) -> int:
@@ -87,13 +94,6 @@ class PainelDoCliente:
             f"{proxima.data_desejada:%d/%m/%Y}, {proxima.turno.value}: "
             f"{proxima.servico.titulo} ({quando})"
         )
-
-    def prestadores_distintos(self) -> int:
-        return len({solicitacao.servico.prestador_id for solicitacao in self.solicitacoes})
-
-    def categoria_mais_pedida(self) -> str | None:
-        contagem = Counter(solicitacao.servico.categoria.nome for solicitacao in self.solicitacoes)
-        return contagem.most_common(1)[0][0] if contagem else None
 
     # Gasto estimado
 
